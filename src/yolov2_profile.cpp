@@ -14,6 +14,7 @@
 #include <string.h>
 #include <time.h>
 #include "yolov2.h"
+#include "yolov2_acc_opt.h"
 
 // For first YOLO2 IP
 #define YOLO2_BASEADDR_0 0x00000000
@@ -158,7 +159,8 @@ int main(int argc, char *argv[])
   const unsigned long long weight_bases[kMaxWorkers] = {WEIGHT_BASE_0, WEIGHT_BASE_1};
   const unsigned long long beta_bases[kMaxWorkers]   = {BETA_BASE_0, BETA_BASE_1};
 
-  auto worker = [&](network *net,
+  auto worker = [&](std::size_t core_id,
+                    network *net,
                     unsigned long long yolo_base,
                     unsigned long long mem_base,
                     unsigned long long weight_base,
@@ -191,7 +193,15 @@ int main(int argc, char *argv[])
       double t_resize_end = what_time_is_it_now();
 
       float *input = sized.data;
-      yolov2_hls_ps(net, input, yolo_base, mem_base, weight_base, beta_base);
+      yolov2_hls_ps_opt(core_id,
+                        net,
+                        input,
+                        yolo_base,
+                        mem_base,
+                        weight_base,
+                        beta_base,
+                        sized.w,
+                        sized.h);
       double t_infer_end = what_time_is_it_now();
 
       int n_boxes = 0;
@@ -263,6 +273,7 @@ int main(int argc, char *argv[])
   threads.reserve(worker_count);
   for (std::size_t i = 0; i < worker_count; ++i) {
     threads.emplace_back(worker,
+                         i,
                          nets[i],
                          yolo_bases[i],
                          mem_bases[i],

@@ -14,6 +14,7 @@
 #include <string.h>
 #include <time.h>
 #include "yolov2.h"
+#include "yolov2_acc_opt.h"
 
 // For first YOLO2 IP
 #define YOLO2_BASEADDR_0 0x00000000
@@ -109,7 +110,8 @@ int main(int argc, char *argv[])
   std::list<std::filesystem::path> image_list(image_paths.begin(), image_paths.end());
   std::mutex list_mutex;
 
-  auto worker = [&](network *net,
+  auto worker = [&](std::size_t core_id,
+                    network *net,
                     unsigned long long yolo_base,
                     unsigned long long mem_base,
                     unsigned long long weight_base,
@@ -135,7 +137,15 @@ int main(int argc, char *argv[])
       image sized = letterbox_image(im, kInputSize, kInputSize);
       float *input = sized.data;
 
-      yolov2_hls_ps(net, input, yolo_base, mem_base, weight_base, beta_base);
+      yolov2_hls_ps_opt(core_id,
+                        net,
+                        input,
+                        yolo_base,
+                        mem_base,
+                        weight_base,
+                        beta_base,
+                        sized.w,
+                        sized.h);
 
       int n_boxes = 0;
       layer l = net->layers[net->n - 1];
@@ -162,8 +172,8 @@ int main(int argc, char *argv[])
   network *net1 = load_network("yolov2.cfg");
   set_batch_network(net1, 1);
 
-  std::thread thread0(worker, net0, YOLO2_BASEADDR_0, MEM_BASE_0, WEIGHT_BASE_0, BETA_BASE_0);
-  std::thread thread1(worker, net1, YOLO2_BASEADDR_1, MEM_BASE_1, WEIGHT_BASE_1, BETA_BASE_1);
+  std::thread thread0(worker, 0, net0, YOLO2_BASEADDR_0, MEM_BASE_0, WEIGHT_BASE_0, BETA_BASE_0);
+  std::thread thread1(worker, 1, net1, YOLO2_BASEADDR_1, MEM_BASE_1, WEIGHT_BASE_1, BETA_BASE_1);
 
   thread0.join();
   thread1.join();
