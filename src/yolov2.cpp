@@ -27,6 +27,8 @@
 #define BETA_BASE_1      0x7C25F000
 #define MEM_BASE_1       0x7C400000
 
+constexpr int kInputSize = 224;
+
 void output_text(
   const std::string& image_id,
   detection* dets,
@@ -69,64 +71,102 @@ int main(int argc, char *argv[])
     return EXIT_FAILURE;
   }
 
-  if (!std::filesystem::create_directory("results")) {
+  if (!std::filesystem::exists("results") && !std::filesystem::create_directory("results")) {
     printf("Failed to create results/ directory for output\n");
     return 1;
   }
 
-  printf("Commence the programme (singlethread)\n");
+  printf("Commence the programme (multithread, 2 workers)\n");
 
   double t0 = what_time_is_it_now();
   double t1 = 0.0;
 
-  float *input = nullptr;
-  int n_boxes = 0;
+  const float nms = .45f;
+  const float thresh = .5f;
+  const float hier_thresh = .5f;
 
-  float nms=.45;
-  float thresh = .5;
-  float hier_thresh = .5;
-
-  // Configuration
+  // Configuration shared across workers
   char **names = get_labels("labels.txt");
   image **alphabet = load_alphabet();
-  network *net = load_network("yolov2.cfg");
-  set_batch_network(net, 1);
 
+  // Collect target images in advance so workers can grab them safely.
+  std::vector<std::filesystem::path> image_paths;
   for (const auto& entry : std::filesystem::directory_iterator(argv[1])) {
-    if (entry.is_regular_file()) {
-      auto ext = entry.path().extension().string();
-      std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-      if (ext == ".jpg" || ext == ".jpeg") {
-        // Image loading
-        image im = load_image_stb((char*)entry.path().string().c_str(), 3);
-
-        // Image preprocess
-        //image sized = letterbox_image(im, 416, 416);
-        image sized = letterbox_image(im, 224, 224);
-        layer l = net->layers[net->n-1];
-        input = sized.data;
-
-        // Inference
-        yolov2_hls_ps(net, input, YOLO2_BASEADDR_0, MEM_BASE_0, WEIGHT_BASE_0, BETA_BASE_0);
-
-        // Output the result image
-        detection *dets = get_network_boxes(net, im.w, im.h, thresh, hier_thresh, 0, 1, &n_boxes);
-        if (nms) do_nms_sort(dets, n_boxes, l.classes, nms);
-        draw_detections(im, dets, n_boxes, thresh, names, alphabet, l.classes);
-        std::string out_path = "results/" + entry.path().stem().string();
-        save_image_jpg(im, out_path.c_str(), 90);
-
-        // Output detections for mAP
-        std::string image_id = entry.path().stem().string();
-        output_text(image_id, dets, n_boxes, l.classes, names, thresh, im.w, im.h);
-
-        // Free memories
-        free_detections(dets, n_boxes);
-        free_image(im);
-        free_image(sized);
-      }
+    if (!entry.is_regular_file()) continue;
+    auto ext = entry.path().extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+    if (ext == ".jpg" || ext == ".jpeg") {
+      image_paths.emplace_back(entry.path());
     }
   }
+
+  if (image_paths.empty()) {
+    printf("No JPEG images found under the specified directory.\n");
+    return EXIT_SUCCESS;
+  }
+
+  std::sort(image_paths.begin(), image_paths.end());
+  std::list<std::filesystem::path> image_list(image_paths.begin(), image_paths.end());
+  std::mutex list_mutex;
+
+  auto worker = [&](network *net,
+                    unsigned long long yolo_base,
+                    unsigned long long mem_base,
+                    unsigned long long weight_base,
+                    unsigned long long beta_base) {
+    while (true) {
+      std::filesystem::path image_path;
+      {
+        std::lock_guard<std::mutex> lock(list_mutex);
+        if (image_list.empty()) {
+          break;
+        }
+        image_path = image_list.front();
+        image_list.pop_front();
+      }
+
+      std::string file_path = image_path.string();
+      image im = load_image_stb(const_cast<char*>(file_path.c_str()), 3);
+      if (!im.data) {
+        printf("Failed to load image: %s\n", file_path.c_str());
+        continue;
+      }
+
+      image sized = letterbox_image(im, kInputSize, kInputSize);
+      float *input = sized.data;
+
+      yolov2_hls_ps(net, input, yolo_base, mem_base, weight_base, beta_base);
+
+      int n_boxes = 0;
+      layer l = net->layers[net->n - 1];
+      detection *dets = get_network_boxes(net, im.w, im.h, thresh, hier_thresh, 0, 1, &n_boxes);
+      if (nms) {
+        do_nms_sort(dets, n_boxes, l.classes, nms);
+      }
+
+      draw_detections(im, dets, n_boxes, thresh, names, alphabet, l.classes);
+      std::string out_path = "results/" + image_path.stem().string();
+      save_image_jpg(im, out_path.c_str(), 90);
+
+      std::string image_id = image_path.stem().string();
+      output_text(image_id, dets, n_boxes, l.classes, names, thresh, im.w, im.h);
+
+      free_detections(dets, n_boxes);
+      free_image(im);
+      free_image(sized);
+    }
+  };
+
+  network *net0 = load_network("yolov2.cfg");
+  set_batch_network(net0, 1);
+  network *net1 = load_network("yolov2.cfg");
+  set_batch_network(net1, 1);
+
+  std::thread thread0(worker, net0, YOLO2_BASEADDR_0, MEM_BASE_0, WEIGHT_BASE_0, BETA_BASE_0);
+  std::thread thread1(worker, net1, YOLO2_BASEADDR_1, MEM_BASE_1, WEIGHT_BASE_1, BETA_BASE_1);
+
+  thread0.join();
+  thread1.join();
 
   t1 = what_time_is_it_now();
   printf("The whole process ended in %.2f [s]\n", t1-t0);
