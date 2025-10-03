@@ -1,0 +1,15 @@
+Commence the programme (profiling build, 2 workers)
+[profile] /home/ubuntu/test_image_debug/000000011340.jpg | load 0.0060 s | resize 0.0016 s | infer 3.9713 s | post 0.0000 s | output 0.0141 s | cleanup 0.0004 s | total 3.9935 s
+[profile] /home/ubuntu/test_image_debug/000000004968.jpg | load 0.0073 s | resize 0.0037 s | infer 4.0239 s | post 0.0000 s | output 0.0160 s | cleanup 0.0003 s | total 4.0513 s
+[profile] /home/ubuntu/test_image_debug/000000012370.jpg | load 0.0056 s | resize 0.0007 s | infer 3.9706 s | post 0.0000 s | output 0.0133 s | cleanup 0.0003 s | total 3.9905 s
+[profile] /home/ubuntu/test_image_debug/000000013172.jpg | load 0.0084 s | resize 0.0009 s | infer 3.9566 s | post 0.0000 s | output 0.0159 s | cleanup 0.0000 s | total 3.9818 s
+[profile] /home/ubuntu/test_image_debug/000000021452.jpg | load 0.0052 s | resize 0.0007 s | infer 3.9769 s | post 0.0000 s | output 0.0128 s | cleanup 0.0000 s | total 3.9956 s
+[profile] /home/ubuntu/test_image_debug/000000026026.jpg | load 0.0051 s | resize 0.0008 s | infer 4.0078 s | post 0.0000 s | output 0.0152 s | cleanup 0.0000 s | total 4.0289 s
+[profile] /home/ubuntu/test_image_debug/000000033861.jpg | load 0.0046 s | resize 0.0007 s | infer 3.9430 s | post 0.0000 s | output 0.0138 s | cleanup 0.0000 s | total 3.9622 s
+[profile] /home/ubuntu/test_image_debug/000000037953.jpg | load 0.0042 s | resize 0.0007 s | infer 3.9726 s | post 0.0000 s | output 0.0125 s | cleanup 0.0000 s | total 3.9899 s
+[profile] /home/ubuntu/test_image_debug/000000043170.jpg | load 0.0056 s | resize 0.0008 s | infer 3.9487 s | post 0.0000 s | output 0.0161 s | cleanup 0.0000 s | total 3.9712 s
+[profile] /home/ubuntu/test_image_debug/000000064897.jpg | load 0.0045 s | resize 0.0008 s | infer 3.9654 s | post 0.0000 s | output 0.0113 s | cleanup 0.0000 s | total 3.9820 s
+The whole process ended in 20.05 [s]
+[profile] processed images : 10
+[profile] total seconds    : load 0.0565 | resize 0.0113 | infer 39.7369 | post 0.0002 | output 0.1409 | cleanup 0.0011 | total 39.9469
+[profile] average per image: load 0.0056 | resize 0.0011 | infer 3.9737 | post 0.0000 | output 0.0141 | cleanup 0.0001 | total 3.9947
