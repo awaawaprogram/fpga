@@ -4,7 +4,7 @@
 #include <iomanip>
 #include <iostream>
 #include <atomic>
-#include <mutex>
+#include <string_view>
 #include <thread>
 #include <vector>
 #include <stdio.h>
@@ -76,7 +76,35 @@ int main(int argc, char *argv[])
     return 1;
   }
 
-  printf("Commence the programme (multithread, 2 workers)\n");
+  const std::size_t kMaxWorkers = 2;
+  std::size_t worker_count = kMaxWorkers;
+
+  // allow overriding the worker count via optional arguments or env variable
+  for (int i = 2; i < argc; ++i) {
+    std::string arg = argv[i];
+    constexpr std::string_view kThreadsPrefix = "--threads=";
+    if (arg == "--threads" && i + 1 < argc) {
+      worker_count = std::strtoul(argv[++i], nullptr, 10);
+    } else if (arg.rfind(kThreadsPrefix, 0) == 0) {
+      worker_count = std::strtoul(arg.substr(kThreadsPrefix.size()).c_str(), nullptr, 10);
+    }
+  }
+  if (const char *threads_env = std::getenv("YOLO_THREADS")) {
+    auto env_value = std::strtoul(threads_env, nullptr, 10);
+    if (env_value > 0) {
+      worker_count = env_value;
+    }
+  }
+  if (worker_count == 0) {
+    worker_count = 1;
+  }
+  if (worker_count > kMaxWorkers) {
+    worker_count = kMaxWorkers;
+  }
+
+  printf("Commence the programme (multithread v2, %zu worker%s)\n",
+         worker_count,
+         worker_count > 1 ? "s" : "");
 
   double t0 = what_time_is_it_now();
   double t1 = 0.0;
@@ -89,8 +117,9 @@ int main(int argc, char *argv[])
   char **names = get_labels("labels.txt");
   image **alphabet = load_alphabet();
 
-  // Collect target images in advance so workers can grab them safely.
+  // Collect target images ahead of time.
   std::vector<std::filesystem::path> image_paths;
+  image_paths.reserve(1024);
   for (const auto& entry : std::filesystem::directory_iterator(argv[1])) {
     if (!entry.is_regular_file()) continue;
     auto ext = entry.path().extension().string();
@@ -106,25 +135,47 @@ int main(int argc, char *argv[])
   }
 
   std::sort(image_paths.begin(), image_paths.end());
-  std::list<std::filesystem::path> image_list(image_paths.begin(), image_paths.end());
-  std::mutex list_mutex;
 
-  auto worker = [&](network *net,
-                    unsigned long long yolo_base,
-                    unsigned long long mem_base,
-                    unsigned long long weight_base,
-                    unsigned long long beta_base) {
+  struct CoreConfig {
+    network *net;
+    unsigned long long yolo_base;
+    unsigned long long mem_base;
+    unsigned long long weight_base;
+    unsigned long long beta_base;
+  };
+
+  std::vector<CoreConfig> cores;
+  cores.reserve(worker_count);
+
+  auto make_core = [](unsigned long long yolo_base,
+                      unsigned long long mem_base,
+                      unsigned long long weight_base,
+                      unsigned long long beta_base) {
+    CoreConfig cfg{};
+    cfg.net = load_network("yolov2.cfg");
+    set_batch_network(cfg.net, 1);
+    cfg.yolo_base = yolo_base;
+    cfg.mem_base = mem_base;
+    cfg.weight_base = weight_base;
+    cfg.beta_base = beta_base;
+    return cfg;
+  };
+
+  cores.push_back(make_core(YOLO2_BASEADDR_0, MEM_BASE_0, WEIGHT_BASE_0, BETA_BASE_0));
+  if (worker_count > 1) {
+    cores.push_back(make_core(YOLO2_BASEADDR_1, MEM_BASE_1, WEIGHT_BASE_1, BETA_BASE_1));
+  }
+
+  std::atomic<std::size_t> next_index{0};
+
+  auto worker = [&](CoreConfig &core) {
     while (true) {
-      std::filesystem::path image_path;
-      {
-        std::lock_guard<std::mutex> lock(list_mutex);
-        if (image_list.empty()) {
-          break;
-        }
-        image_path = image_list.front();
-        image_list.pop_front();
+      const std::size_t index = next_index.fetch_add(1, std::memory_order_relaxed);
+      if (index >= image_paths.size()) {
+        break;
       }
 
+      const auto &image_path = image_paths[index];
       std::string file_path = image_path.string();
       image im = load_image_stb(const_cast<char*>(file_path.c_str()), 3);
       if (!im.data) {
@@ -135,11 +186,11 @@ int main(int argc, char *argv[])
       image sized = letterbox_image(im, kInputSize, kInputSize);
       float *input = sized.data;
 
-      yolov2_hls_ps(net, input, yolo_base, mem_base, weight_base, beta_base);
+      yolov2_hls_ps(core.net, input, core.yolo_base, core.mem_base, core.weight_base, core.beta_base);
 
       int n_boxes = 0;
-      layer l = net->layers[net->n - 1];
-      detection *dets = get_network_boxes(net, im.w, im.h, thresh, hier_thresh, 0, 1, &n_boxes);
+      layer l = core.net->layers[core.net->n - 1];
+      detection *dets = get_network_boxes(core.net, im.w, im.h, thresh, hier_thresh, 0, 1, &n_boxes);
       if (nms) {
         do_nms_sort(dets, n_boxes, l.classes, nms);
       }
@@ -157,16 +208,15 @@ int main(int argc, char *argv[])
     }
   };
 
-  network *net0 = load_network("yolov2.cfg");
-  set_batch_network(net0, 1);
-  network *net1 = load_network("yolov2.cfg");
-  set_batch_network(net1, 1);
+  std::vector<std::thread> threads;
+  threads.reserve(worker_count);
+  for (std::size_t i = 0; i < worker_count; ++i) {
+    threads.emplace_back(worker, std::ref(cores[i]));
+  }
 
-  std::thread thread0(worker, net0, YOLO2_BASEADDR_0, MEM_BASE_0, WEIGHT_BASE_0, BETA_BASE_0);
-  std::thread thread1(worker, net1, YOLO2_BASEADDR_1, MEM_BASE_1, WEIGHT_BASE_1, BETA_BASE_1);
-
-  thread0.join();
-  thread1.join();
+  for (auto &thread : threads) {
+    thread.join();
+  }
 
   t1 = what_time_is_it_now();
   printf("The whole process ended in %.2f [s]\n", t1-t0);
