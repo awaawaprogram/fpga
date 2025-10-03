@@ -3,7 +3,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <list>
+#include <atomic>
 #include <mutex>
 #include <thread>
 #include <vector>
